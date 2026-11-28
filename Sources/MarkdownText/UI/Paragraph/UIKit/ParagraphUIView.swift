@@ -35,6 +35,8 @@ class ParagraphUIView: UITextView {
   private var canSelectMore = false
   /// The request whose menu the host is showing, until the selection moves on.
   private weak var selectionMenuRequest: TextSelectionMenuRequest?
+  /// The phrase shaded in this paragraph, see `MarkdownHighlight`.
+  private var highlightState = HighlightState()
 
   // To override the behaviour of this property, do so on ParagraphView's SwiftUI wrapper.
   var onUrlTap: (URL) -> Void = { UIApplication.shared.open($0) }
@@ -136,6 +138,10 @@ class ParagraphUIView: UITextView {
     tearDownDisplayLink()
     invalidateCachedSize()
     attributedText = finalString
+    // The new string carries no shading: find the phrase again in it.
+    highlightState.range = nil
+    highlightState.coveredBackgrounds = []
+    applyHighlight(follow: false)
 
     configureAccessibility(for: finalString)
 
@@ -461,6 +467,77 @@ fileprivate extension NSMutableAttributedString {
     paragraphStyle.lineSpacing = lineSpacing
     paragraphStyle.alignment = .natural
     addAttribute(.paragraphStyle, value: paragraphStyle, range: NSRange(location: 0, length: length))
+  }
+}
+
+// MARK: - Highlight
+
+extension ParagraphUIView {
+  /// Shades `highlight`'s phrase if this paragraph contains it (and keeps it
+  /// in view when asked); removes the previous shading either way.
+  func setHighlight(_ highlight: MarkdownHighlight?) {
+    guard highlight != highlightState.applied else { return }
+    highlightState.clear(in: textStorage)
+    highlightState.applied = highlight
+    applyHighlight(follow: true)
+  }
+
+  fileprivate func applyHighlight(follow: Bool) {
+    guard let highlight = highlightState.applied,
+          let range = highlightState.apply(in: textStorage, color: UIColor(highlight.color)) else { return }
+    if follow, highlight.keepsInView {
+      // After this pass's layout, so the phrase's position is final.
+      DispatchQueue.main.async { [weak self] in self?.bringIntoView(range) }
+    }
+  }
+
+  private func bringIntoView(_ range: NSRange) {
+    guard window != nil, highlightState.range == range,
+          let scrollView = enclosingVerticalScrollView(),
+          !scrollView.isTracking, !scrollView.isDecelerating,
+          let start = position(from: beginningOfDocument, offset: range.location),
+          let end = position(from: start, offset: range.length),
+          let textRange = textRange(from: start, to: end) else { return }
+
+    let lineRects = selectionRects(for: textRange).map(\.rect).filter { !$0.isEmpty && !$0.isNull }
+    guard let first = lineRects.first else { return }
+    let phrase = convert(lineRects.dropFirst().reduce(first) { $0.union($1) }, to: scrollView)
+
+    let insets = scrollView.adjustedContentInset
+    let visibleMinY = scrollView.contentOffset.y + insets.top
+    let visibleHeight = scrollView.bounds.height - insets.top - insets.bottom
+    guard visibleHeight > 0 else { return }
+
+    if HighlightFollow.isComfortable(phraseMinY: phrase.minY, phraseMaxY: phrase.maxY,
+                                     visibleMinY: visibleMinY, visibleHeight: visibleHeight) {
+      HighlightFollow.didScroll(scrollView, to: scrollView.contentOffset.y)
+      return
+    }
+    let isVisible = phrase.maxY > visibleMinY && phrase.minY < visibleMinY + visibleHeight
+    guard HighlightFollow.shouldFollow(scrollView: scrollView, currentOffset: scrollView.contentOffset.y,
+                                       phraseIsVisible: isVisible) else { return }
+
+    let target = HighlightFollow.targetOffset(
+      phraseTop: phrase.minY - insets.top, visibleHeight: visibleHeight,
+      minOffset: -insets.top,
+      maxOffset: scrollView.contentSize.height - scrollView.bounds.height + insets.bottom)
+    HighlightFollow.didScroll(scrollView, to: target)
+    scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: target),
+                                animated: !UIAccessibility.isReduceMotionEnabled)
+  }
+
+  /// The nearest ancestor that scrolls vertically (skips horizontal strips
+  /// such as a wide table, and this text view itself).
+  private func enclosingVerticalScrollView() -> UIScrollView? {
+    var view = superview
+    while let current = view {
+      if let scroll = current as? UIScrollView, !(scroll is UITextView),
+         scroll.contentSize.height > scroll.bounds.height + 1 {
+        return scroll
+      }
+      view = current.superview
+    }
+    return nil
   }
 }
 #endif

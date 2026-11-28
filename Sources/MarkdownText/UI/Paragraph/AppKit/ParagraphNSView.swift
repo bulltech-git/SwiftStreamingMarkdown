@@ -27,6 +27,8 @@ class ParagraphNSView: NSTextView {
 
   var textContextMenu: TextContextMenu?
   var markdownController: MarkdownController?
+  /// The phrase shaded in this paragraph, see `MarkdownHighlight`.
+  private var highlightState = HighlightState()
 
   var onUrlTap: (URL) -> Void = { NSWorkspace.shared.open($0) }
 
@@ -134,6 +136,10 @@ class ParagraphNSView: NSTextView {
     tearDownDisplayLink()
     invalidateCachedSize()
     textStorage?.setAttributedString(finalString)
+    // The new string carries no shading: find the phrase again in it.
+    highlightState.range = nil
+    highlightState.coveredBackgrounds = []
+    applyHighlight(follow: false)
 
     configureAccessibility(for: finalString)
 
@@ -417,4 +423,53 @@ private struct ContextMenuAction {
   let selectedText: String
 }
 
+
+// MARK: - Highlight
+
+extension ParagraphNSView {
+  /// Shades `highlight`'s phrase if this paragraph contains it (and keeps it
+  /// in view when asked); removes the previous shading either way.
+  func setHighlight(_ highlight: MarkdownHighlight?) {
+    guard highlight != highlightState.applied, let textStorage else { return }
+    highlightState.clear(in: textStorage)
+    highlightState.applied = highlight
+    applyHighlight(follow: true)
+  }
+
+  fileprivate func applyHighlight(follow: Bool) {
+    guard let textStorage, let highlight = highlightState.applied,
+          let range = highlightState.apply(in: textStorage, color: NSColor(highlight.color)) else { return }
+    if follow, highlight.keepsInView {
+      DispatchQueue.main.async { [weak self] in self?.bringIntoView(range) }
+    }
+  }
+
+  private func bringIntoView(_ range: NSRange) {
+    guard window != nil, highlightState.range == range,
+          let layoutManager, let textContainer,
+          let scrollView = enclosingScrollView, let documentView = scrollView.documentView else { return }
+    let glyphs = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+    var rect = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
+    rect.origin.x += textContainerOrigin.x
+    rect.origin.y += textContainerOrigin.y
+    let phrase = convert(rect, to: documentView)
+    let visible = scrollView.documentVisibleRect
+    guard visible.height > 0 else { return }
+
+    // Work in "distance from the visible top", whatever way the document is flipped.
+    let top = documentView.isFlipped ? phrase.minY : visible.maxY - phrase.maxY + visible.minY
+    let bottom = top + phrase.height
+    if HighlightFollow.isComfortable(phraseMinY: top, phraseMaxY: bottom,
+                                     visibleMinY: visible.minY, visibleHeight: visible.height) {
+      HighlightFollow.didScroll(scrollView, to: visible.minY)
+      return
+    }
+    guard HighlightFollow.shouldFollow(scrollView: scrollView, currentOffset: visible.minY,
+                                       phraseIsVisible: phrase.intersects(visible)) else { return }
+    // Room above and below so the phrase does not land on the very edge.
+    let margin = visible.height * 0.25
+    scrollToVisible(convert(rect.insetBy(dx: 0, dy: -margin), to: self))
+    HighlightFollow.didScroll(scrollView, to: scrollView.documentVisibleRect.minY)
+  }
+}
 #endif

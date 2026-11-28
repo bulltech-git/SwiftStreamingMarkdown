@@ -10,6 +10,7 @@ struct ParagraphView: NSViewRepresentable {
   @Environment(\.openURL) var openURL
   @Environment(\.markdownConfig) var config: MarkdownRenderConfig
   @Environment(\.markdownController) var markdownController: MarkdownController?
+  @Environment(\.markdownHighlight) var highlight: MarkdownHighlight?
 
   var contents: NSMutableAttributedString
   var lineSpacing: CGFloat?
@@ -29,6 +30,7 @@ struct ParagraphView: NSViewRepresentable {
     view.setParagraphContents(contents, lineSpacing: lineSpacing, animatedByWord: false)
     view.setTextContextMenu(config.resolvedTextContextMenu)
     view.setMarkdownController(markdownController)
+    view.setHighlight(highlight)
 
     if config.shouldAnimateText {
       view.alphaValue = 0
@@ -48,6 +50,7 @@ struct ParagraphView: NSViewRepresentable {
     }
     view.setTextContextMenu(config.resolvedTextContextMenu)
     view.setMarkdownController(markdownController)
+    view.setHighlight(highlight)
   }
 
   func sizeThatFits(_ proposal: ProposedViewSize, nsView: ParagraphNSView, context: Context) -> CGSize? {

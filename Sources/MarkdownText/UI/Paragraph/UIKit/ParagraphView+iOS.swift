@@ -10,6 +10,7 @@ struct ParagraphView: UIViewRepresentable {
   @Environment(\.openURL) var openURL
   @Environment(\.markdownConfig) var config: MarkdownRenderConfig
   @Environment(\.markdownController) var markdownController: MarkdownController?
+  @Environment(\.markdownHighlight) var highlight: MarkdownHighlight?
 
   var contents: NSMutableAttributedString
   var lineSpacing: CGFloat?
@@ -26,6 +27,7 @@ struct ParagraphView: UIViewRepresentable {
     view.setTextContextMenu(config.resolvedTextContextMenu)
     view.setMarkdownController(markdownController)
     view.setTextSelectionMenuStyle(config.textSelectionMenuStyle, canSelectMore: config.textSelectionConfig.isEnabled)
+    view.setHighlight(highlight)
 
     if config.shouldAnimateText {
       view.alpha = 0
@@ -45,6 +47,7 @@ struct ParagraphView: UIViewRepresentable {
     view.setTextContextMenu(config.resolvedTextContextMenu)
     view.setMarkdownController(markdownController)
     view.setTextSelectionMenuStyle(config.textSelectionMenuStyle, canSelectMore: config.textSelectionConfig.isEnabled)
+    view.setHighlight(highlight)
   }
 
   // If we don't implement this function, the snapshot tests will fail with incorrect sizing.
